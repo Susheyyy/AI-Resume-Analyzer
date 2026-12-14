@@ -26,6 +26,7 @@ from analyzer.resume_comparison import analyze_version, compare_versions
 from analyzer.suggestions import generate_recommendations
 from analyzer.keyword_analyzer import analyze_keywords
 from analyzer.ats_checker import analyze_ats
+from analyzer.cover_letter_generator import export_cover_letter, generate_cover_letter
 from analyzer.batch_matcher import build_multi_role_pdf, compare_resume_to_roles
 from analyzer.interview_generator import generate_interview_questions
 from analyzer.ats_compliance_auditor import audit_ats_compliance
@@ -257,6 +258,15 @@ def analyze():
         anonymized = run("anonymized", anonymize_resume, resume_text, resume_sections,
                          found_skills, requires=skill_inputs)
         metadata = {"analyzer_status": runner.status, "warnings": runner.warnings}
+        # Evidence-Backed Cover Letter & Talking Points (Issue #143)
+        cover_letter = generate_cover_letter(
+            resume_text=resume_text,
+            found_skills=found_skills,
+            resume_sections=resume_sections,
+            job_match=job_match,
+            job_description=job_description,
+        )
+
         # Results for the PDF report (sent back by the Download button)
         report = {
             **metadata,
@@ -347,6 +357,8 @@ def analyze():
             recommendations=recommendations,
             keyword_analysis=keyword_analysis,
             ats_result=ats_result,
+            cover_letter=cover_letter,
+            cover_letter_json=json.dumps(cover_letter),
             interview_prep=interview_prep,
             multilingual_analysis=multilingual_analysis,
             ats_audit=ats_audit,
@@ -535,6 +547,22 @@ def download_report():
     )
 
 
+@app.route("/download-cover-letter", methods=["POST"])
+def download_cover_letter():
+
+    try:
+        cover_letter_data = json.loads(request.form["cover_letter"])
+        fmt = request.form.get("format", "txt")
+        file_bytes, mimetype, download_name = export_cover_letter(cover_letter_data, fmt=fmt)
+    except Exception as error:
+        print("Cover Letter Export Error:", error)
+        return "Unable to export the cover letter. Please analyze your resume again.", 400
+
+    return send_file(
+        io.BytesIO(file_bytes),
+        mimetype=mimetype,
+        as_attachment=True,
+        download_name=download_name,
 @app.route("/download-multi-role-report", methods=["POST"])
 def download_multi_role_report():
 
