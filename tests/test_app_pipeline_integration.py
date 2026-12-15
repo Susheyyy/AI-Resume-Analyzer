@@ -39,8 +39,23 @@ class TestAppPipelineIntegration(unittest.TestCase):
             "resume": (io.BytesIO(make_sample_docx_bytes()), "sample.docx"), **fields,
         })
 
+    def test_single_pipeline_invocation_per_route(self):
+        from analyzer.analysis_pipeline import analyze_resume
+
+        for route in ("/analyze", "/api/analyze"):
+            with self.subTest(route=route), patch("app.analyze_resume", wraps=analyze_resume) as pipeline:
+                response = self.analyze_sample(route)
+                pipeline.assert_called_once()
+                self.assertEqual(response.status_code, 200)
+                if route == "/analyze":
+                    self.assertIn(b"Overall Resume Score", response.data)
+                else:
+                    payload = response.get_json()
+                    self.assertEqual(payload["skills"], payload["report"]["skills"])
+                    self.assertEqual(payload["score_breakdown"], payload["report"]["breakdown"])
+
     def test_interview_failure_keeps_html_and_download(self):
-        with patch("app.generate_interview_questions", side_effect=RuntimeError("private")):
+        with patch("analyzer.analysis_pipeline.generate_interview_questions", side_effect=RuntimeError("private")):
             response = self.analyze_sample("/analyze")
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"Interview preparation is unavailable", response.data)
@@ -49,8 +64,8 @@ class TestAppPipelineIntegration(unittest.TestCase):
         self.assertNotIn(b"private", response.data)
 
     def test_multiple_failures_keep_other_results(self):
-        with patch("app.check_timeline_consistency", side_effect=RuntimeError("private")), \
-                patch("app.detect_certifications", side_effect=ValueError("private")):
+        with patch("analyzer.analysis_pipeline.check_timeline_consistency", side_effect=RuntimeError("private")), \
+                patch("analyzer.analysis_pipeline.detect_certifications", side_effect=ValueError("private")):
             response = self.analyze_sample()
         self.assertEqual(response.status_code, 200)
         payload = response.get_json()
@@ -69,8 +84,8 @@ class TestAppPipelineIntegration(unittest.TestCase):
         self.assertIn(b"Python", download.data)
 
     def test_skill_gap_dependency_skips_only_seniority(self):
-        with patch("app.analyze_skill_gap", side_effect=RuntimeError()), \
-                patch("app.analyze_career_seniority") as seniority:
+        with patch("analyzer.analysis_pipeline.analyze_skill_gap", side_effect=RuntimeError()), \
+                patch("analyzer.analysis_pipeline.analyze_career_seniority") as seniority:
             payload = self.analyze_sample().get_json()
         seniority.assert_not_called()
         self.assertEqual(payload["analyzer_status"]["seniority_analysis"], "skipped")
@@ -140,7 +155,7 @@ class TestAppPipelineIntegration(unittest.TestCase):
         ):
             self.assertIn(key, payload)
 
-    @patch("app.match_resume_to_job")
+    @patch("analyzer.analysis_pipeline.match_resume_to_job")
     def test_job_matcher_is_not_called_twice_per_request(self, mock_matcher):
         """match_resume_to_job must execute only once per /analyze invocation."""
         mock_matcher.return_value = {
