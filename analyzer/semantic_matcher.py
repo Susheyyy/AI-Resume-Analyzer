@@ -14,6 +14,7 @@ except ImportError:
     np = None
 
 from analyzer.nlp.base import BaseNLPModel
+from analyzer.nlp.fallback_model import FallbackNLPModel
 
 logger = logging.getLogger(__name__)
 
@@ -388,7 +389,11 @@ def identify_semantically_related_skills(
             best_cand = None
 
             for cand_name, cand_emb in zip(valid_candidates, candidate_embeddings):
-                sim = compute_cosine_similarity(req_emb, cand_emb)
+                # A collision in a short hashed vector can make unrelated skills identical.
+                if isinstance(active_model, FallbackNLPModel):
+                    sim = active_model.compute_similarity(req, cand_name)
+                else:
+                    sim = compute_cosine_similarity(req_emb, cand_emb)
                 # Combine embedding similarity with recognized domain priors
                 prior = _domain_semantic_prior(req, cand_name)
                 combined_sim = max(float(sim), prior)
