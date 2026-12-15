@@ -22,6 +22,16 @@ from analyzer.resume_extractor import extract_resume_text, extract_resume_docume
 from analyzer.ocr import OCRError
 from analyzer.resume_comparison import analyze_version, compare_versions
 from analyzer.batch_matcher import build_multi_role_pdf
+from analyzer.suggestions import generate_recommendations
+from analyzer.keyword_analyzer import analyze_keywords
+from analyzer.ats_checker import analyze_ats
+from analyzer.cover_letter_generator import export_cover_letter, generate_cover_letter
+from analyzer.batch_matcher import build_multi_role_pdf, compare_resume_to_roles
+from analyzer.interview_generator import generate_interview_questions
+from analyzer.ats_compliance_auditor import audit_ats_compliance
+from analyzer.job_matcher import match_resume_to_job
+from analyzer.report_generator import build_report
+from analyzer.multilingual import normalize_multilingual_resume
 from analyzer.report_generator import (
     build_comparison_report,
     build_comparison_txt_report,
@@ -145,6 +155,194 @@ def analyze():
 
         if wants_json_response(request):
             return jsonify(context.api_payload(roadmap_id)), 200
+            raw_role = request.form.get("target_role", "")
+        target_role = str(raw_role or "").strip() or None
+        skill_gap = analyze_skill_gap(
+            found_skills,
+            target_role=target_role,
+            experience_text=resume_sections.get("experience", ""),
+        )
+        # Career Seniority & Progression Analysis (Issue #109)
+        seniority_analysis = analyze_career_seniority(
+            resume_sections.get("experience", ""),
+            target_role=skill_gap.get("target_role"),
+        )
+        # Generate personalized 3-phase improvement roadmap from actual analysis results
+        roadmap = generate_roadmap(
+            resume_score=resume_score,
+            score_breakdown=score_breakdown,
+            found_skills=found_skills,
+            ats_result=ats_result,
+            keyword_analysis=keyword_analysis,
+            job_match=job_match,
+            skill_gap=skill_gap,
+            recommendations=recommendations,
+            target_role=target_role,
+        )
+        migrate_legacy_roadmap()
+        roadmap_id = save_new_roadmap(roadmap)
+        session["last_analysis_snapshot"] = {
+            "text": resume_text[:12000],
+            "score": resume_score,
+            "breakdown": score_breakdown,
+            "skills": found_skills,
+            "readability": readability_analysis,
+            "word_count": len(resume_text.split()),
+        }
+
+        # Evidence-Backed Cover Letter & Talking Points (Issue #143)
+        cover_letter = generate_cover_letter(
+            resume_text=resume_text,
+            found_skills=found_skills,
+            resume_sections=resume_sections,
+            job_match=job_match,
+            job_description=job_description,
+        )
+
+        # Results for the PDF report (sent back by the Download button)
+        report = {
+            "score": resume_score,
+            "breakdown": score_breakdown,
+            "skills": found_skills,
+            "suggestions": suggestions,
+            "interview_prep": interview_prep,
+            "multilingual": multilingual_analysis,
+            "ats_audit": ats_audit,
+            "section_quality": section_quality,
+            "project_analysis": project_analysis,
+            "action_verbs": action_verb_analysis,
+            "readability": readability_analysis,
+            "timeline": timeline_analysis,
+            "impact_analysis": impact_analysis,
+            "certifications": certifications,
+            "achievements": achievements,
+            "recommendations": recommendations,
+            "job_match": job_match,
+            "duplicate_analysis": duplicate_analysis,
+            "skill_gap": skill_gap,
+            "seniority_analysis": seniority_analysis,
+            "roadmap": roadmap,
+        }
+        multi_role_report = {
+            "score": resume_score,
+            "multi_role_match": multi_role_match,
+        }
+        anonymized = anonymize_resume(resume_text, resume_sections, found_skills)
+        blind_report = {
+            "score": resume_score,
+            "skills": found_skills,
+            "anonymized": anonymized,
+        }
+
+
+        print("\n========== RESUME ANALYSIS ==========")
+        print("DETECTED LANGUAGE:", multilingual_analysis["language"]["name"])
+        print("DETECTED SKILLS:", found_skills)
+        if multi_role_match and multi_role_match.get("has_roles"):
+            print("MULTI-ROLE EVALUATED:", multi_role_match.get("total_roles_evaluated"))
+        print("INTERVIEW QUESTIONS:", interview_prep.get("total_questions"), interview_prep.get("candidate_level"))
+        print("ATS AUDIT SCORE:", ats_audit.get("overall_score"), ats_audit.get("layout_type"))
+        print("SECTION QUALITY:", section_quality.get("summary", {}).get("overall_quality"))
+        print("PROJECTS STATUS:", project_analysis.get("overall_status"))
+        print("ACTION VERBS COUNT:", action_verb_analysis.get("total_action_verbs"))
+        print("TIMELINE STATUS:", timeline_analysis.get("timeline_status"))
+        print("CERTIFICATIONS:", certifications)
+        print("ACHIEVEMENTS:", achievements)
+        print("RESUME SCORE:", resume_score)
+        print("SCORE BREAKDOWN:", score_breakdown)
+        print("READABILITY LEVEL:", readability_analysis.get("reading_level"))
+        print("AVG SENTENCE LENGTH:", readability_analysis.get("avg_sentence_length"))
+        print("DUPLICATE STATEMENTS DETECTED:", duplicate_analysis.get("total_duplicates_count"))
+        print("TARGET ROLE:", skill_gap.get("target_role"))
+        print("SKILL GAP MATCH:", f"{skill_gap.get('match_percentage')}% ({skill_gap.get('readiness_level')})")
+        print("ROADMAP TASKS:", roadmap.get("total_tasks"))
+        if job_match.get("has_job_description"):
+            print("JOB MATCH SCORE:", job_match.get("match_percentage"))
+            if job_match.get("semantic_match_percentage") is not None:
+                print("SEMANTIC SIMILARITY:", job_match.get("semantic_match_percentage"))
+        print("=====================================\n")
+
+        # API JSON response for API clients
+        if wants_json_response(request):
+            return jsonify({
+                "status": "success",
+                "score": resume_score,
+                "score_breakdown": score_breakdown,
+                "skills": found_skills,
+                "skill_count": len(found_skills),
+                "suggestions": suggestions,
+                "recommendations": recommendations,
+                "ats_result": ats_result,
+                "job_match": job_match,
+                "keyword_analysis": keyword_analysis,
+                "section_quality": section_quality,
+                "project_analysis": project_analysis,
+                "action_verbs": action_verb_analysis,
+                "readability": readability_analysis,
+                "timeline": timeline_analysis,
+                "impact_analysis": impact_analysis,
+            "impact_analysis": impact_analysis,
+                "certifications": certifications,
+                "achievements": achievements,
+                "duplicate_analysis": duplicate_analysis,
+                "skill_gap": skill_gap,
+                "seniority_analysis": seniority_analysis,
+                "roadmap": roadmap,
+                "roadmap_id": roadmap_id,
+                "resume_sections": resume_sections,
+                "extracted_links": extracted_links,
+                "section_evidence": section_evidence,
+                "report": report,
+            }), 200
+
+        # Display Results
+        return render_template(
+            "result.html",
+            found_skills=found_skills,
+            suggestions=suggestions,
+            skill_count=len(found_skills),
+            resume_text=resume_text,
+            resume_score=resume_score,
+            score_breakdown=score_breakdown,
+
+            category_details=category_details,
+            overall_explanation=overall_explanation,
+            scoring_formula=scoring_formula,
+            improvement_areas=improvement_areas,
+
+            recommendations=recommendations,
+            keyword_analysis=keyword_analysis,
+            ats_result=ats_result,
+            cover_letter=cover_letter,
+            cover_letter_json=json.dumps(cover_letter),
+            interview_prep=interview_prep,
+            multilingual_analysis=multilingual_analysis,
+            ats_audit=ats_audit,
+            section_quality=section_quality,
+            project_analysis=project_analysis,
+            action_verb_analysis=action_verb_analysis,
+            readability_analysis=readability_analysis,
+            timeline_analysis=timeline_analysis,
+            impact_analysis=impact_analysis,
+            resume_sections=resume_sections,
+            section_evidence=section_evidence,
+            certifications=certifications,
+            achievements=achievements,
+            job_match=job_match,
+            duplicate_analysis=duplicate_analysis,
+            skill_gap=skill_gap,
+            seniority_analysis=seniority_analysis,
+            supported_roles=get_supported_roles(),
+            selected_role=target_role,
+            roadmap=roadmap,
+            roadmap_id=roadmap_id,
+            anonymized=anonymized,
+            blind_report_json=json.dumps(blind_report),
+            multi_role_match=multi_role_match,
+            multi_role_report_json=json.dumps(multi_role_report),
+            extracted_links=extracted_links,
+            report_json=json.dumps(report)
+        )
 
         return render_template("result.html", **context.template_data(roadmap_id))
 
@@ -307,6 +505,22 @@ def download_report():
     )
 
 
+@app.route("/download-cover-letter", methods=["POST"])
+def download_cover_letter():
+
+    try:
+        cover_letter_data = json.loads(request.form["cover_letter"])
+        fmt = request.form.get("format", "txt")
+        file_bytes, mimetype, download_name = export_cover_letter(cover_letter_data, fmt=fmt)
+    except Exception as error:
+        print("Cover Letter Export Error:", error)
+        return "Unable to export the cover letter. Please analyze your resume again.", 400
+
+    return send_file(
+        io.BytesIO(file_bytes),
+        mimetype=mimetype,
+        as_attachment=True,
+        download_name=download_name,
 @app.route("/download-multi-role-report", methods=["POST"])
 def download_multi_role_report():
 
