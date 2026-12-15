@@ -49,7 +49,6 @@ def analyze_resume(
     if base_skills is not None:
         found_skills = list(dict.fromkeys([*base_skills, *language.get("skills", [])]))
 
-    # Source locations and quotations must stay aligned with the uploaded document.
     resume_sections = run("resume_sections", extract_sections, resume_text)
     score_data = run(
         "score",
