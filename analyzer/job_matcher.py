@@ -13,7 +13,7 @@ from analyzer.jd_parser import (
     parse_job_description,
 )
 from analyzer.semantic_matcher import calculate_semantic_job_match
-from analyzer.skill_taxonomy import are_equivalent, find_domain_matches
+from analyzer.skill_taxonomy import find_domain_matches
 from analyzer.skills_extractor import extract_skills, get_skill_dictionary_manager
 
 logger = logging.getLogger(__name__)
@@ -26,19 +26,8 @@ HIRING_DISCLAIMER = (
 )
 
 
-def _vocabulary():
-    categories = get_skill_dictionary_manager().get_categories()
-    return {
-        term.casefold(): name
-        for group in categories.values()
-        for name, aliases in group.items()
-        for term in (name, *aliases)
-    }
-
-
-# Preserve historical imports. Matching reads the active dictionary on each request.
 JOB_SKILLS = get_skill_dictionary_manager().get_skills()
-SKILL_ALIASES = {key: name for key, name in _vocabulary().items() if key != name.casefold()}
+SKILL_ALIASES = get_skill_dictionary_manager().aliases
 
 
 def extract_job_skills(text):
@@ -46,8 +35,7 @@ def extract_job_skills(text):
 
 
 def canonical_job_skill(skill):
-    trimmed = skill.strip()
-    return _vocabulary().get(trimmed.casefold(), trimmed)
+    return get_skill_dictionary_manager().resolve_skill(skill)
 
 
 def match_resume_to_job(
@@ -58,15 +46,9 @@ def match_resume_to_job(
     required = parsed["required_skills"]
     preferred = parsed["preferred_skills"]
     unclear = parsed["unclear_skills"]
-    vocabulary = _vocabulary()
-    candidates = {
-        vocabulary.get(s.strip().casefold(), s.strip()) for s in resume_skills or [] if s.strip()
-    }
-    matched = {
-        skill
-        for skill in parsed["all_skills"]
-        if any(are_equivalent(skill, candidate) for candidate in candidates)
-    }
+    resolve = get_skill_dictionary_manager().resolver()
+    candidates = {resolve(skill) for skill in resume_skills or []} - {""}
+    matched = candidates.intersection(parsed["all_skills"])
     matching_required = [s for s in required if s in matched]
     missing_required = [s for s in required if s not in matched]
     coverage = round(100 * len(matching_required) / len(required)) if required else None
