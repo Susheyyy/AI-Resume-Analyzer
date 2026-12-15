@@ -54,6 +54,17 @@ class TestAppPipelineIntegration(unittest.TestCase):
                     self.assertEqual(payload["skills"], payload["report"]["skills"])
                     self.assertEqual(payload["score_breakdown"], payload["report"]["breakdown"])
 
+    def test_report_payload_includes_ats_and_keywords(self):
+        payload = self.analyze_sample().get_json()
+        report = payload["report"]
+        for key in ("ats_result", "keyword_analysis", "section_quality", "roadmap"):
+            self.assertIsNotNone(report[key])
+            self.assertEqual(report[key], payload[key])
+        response = self.client.post("/api/download-txt-report", json={"report": report})
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"ATS COMPATIBILITY", response.data)
+        self.assertIn(b"RESUME IMPROVEMENT ROADMAP", response.data)
+
     def test_interview_failure_keeps_html_and_download(self):
         with patch("analyzer.analysis_pipeline.generate_interview_questions", side_effect=RuntimeError("private")):
             response = self.analyze_sample("/analyze")
