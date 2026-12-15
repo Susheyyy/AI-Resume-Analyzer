@@ -59,6 +59,7 @@ class TestAnalysisPipeline(unittest.TestCase):
         self.assertIs(
             spies["analyze_keywords"].call_args.kwargs["resume_sections"], context.sections
         )
+        self.assertIs(spies["calculate_resume_score"].call_args.kwargs["resume_sections"], context.sections)
         spies["extract_sections"].assert_called_once_with(self.document.text)
         spies["analyze_readability"].assert_called_once_with(self.document.text)
         self.assertIs(spies["generate_roadmap"].call_args.kwargs["found_skills"], context.skills)
