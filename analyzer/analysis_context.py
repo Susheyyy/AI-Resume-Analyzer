@@ -45,6 +45,8 @@ class AnalysisContext:
     def report(self):
         return {
             **self.results,
+            "ats_result": self.ats_result,
+            "keyword_analysis": self.keyword_analysis,
             "analyzer_status": self.runner.status,
             "warnings": self.runner.warnings,
             "score": self.score_data["score"],
@@ -60,8 +62,6 @@ class AnalysisContext:
             **payload,
             "status": "partial" if self.runner.warnings else "success",
             "skill_count": self.skill_count,
-            "ats_result": self.ats_result,
-            "keyword_analysis": self.keyword_analysis,
             "multi_role_match": self.multi_role_match,
             "roadmap_id": roadmap_id,
             "resume_sections": self.sections,
