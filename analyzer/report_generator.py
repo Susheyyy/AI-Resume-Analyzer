@@ -86,6 +86,7 @@ _PERCENTAGES = {
 
 _LIST_FIELDS = {
     "matching_skills",
+    "required_skills", "preferred_skills", "optional_skills", "unclear_skills",
     "missing_skills",
     "sections_found",
     "technologies",
@@ -287,11 +288,14 @@ def _sections(data):
     match = _mapping(data.get("job_match"))
     if match.get("has_job_description") is True:
         percent = _text(match.get("match_percentage"))
+        coverage = _text(match.get("required_skill_coverage"))
         yield (
             "Job Description Match",
             [
                 f"Match Score: {percent}% match" if percent else "",
-                _fields(match, "total_matching", "total_required"),
+                ("Required skill coverage: " + (coverage + "%" if coverage else "Unavailable")
+                 if "required_skill_coverage" in match else _fields(match, "total_matching", "total_required")),
+                _fields(match, "required_skills", "preferred_skills", "optional_skills", "unclear_skills"),
                 _fields(match, "matching_skills", "missing_skills"),
                 *_entries(
                     match.get("semantically_related_skills"),
