@@ -59,6 +59,7 @@ def analyze_resume(
         analysis_text,
         extracted_links=extracted_links,
         found_skills=found_skills,
+        resume_sections=resume_sections if resume_sections is not None else {},
     )
 
     context = AnalysisContext(
