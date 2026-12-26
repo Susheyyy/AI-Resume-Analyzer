@@ -1,5 +1,6 @@
 """Analysis-local embedding storage shared explicitly with role workers."""
 
+from concurrent.futures import Future
 from contextlib import contextmanager
 from contextvars import ContextVar
 from threading import Lock
@@ -19,10 +20,23 @@ class EmbeddingCache:
         with self._lock:
             self._models[key] = model
             vectors = self._vectors.setdefault(key, {})
-            missing = list(dict.fromkeys(t for t in texts if t not in vectors))
-            if missing:
-                vectors.update(zip(missing, encode(model, missing)))
-            return [vectors[t] for t in texts]
+            missing = {text: Future() for text in dict.fromkeys(texts) if text not in vectors}
+            vectors.update(missing)
+            requested = [vectors[text] for text in texts]
+
+        # Never hold the cleanup lock during inference or while awaiting another role.
+        if missing:
+            try:
+                rows = encode(model, list(missing))
+                if len(rows) != len(missing):
+                    raise ValueError("Unexpected embedding count")
+            except Exception as error:
+                for future in missing.values():
+                    future.set_exception(error)
+                raise
+            for future, row in zip(missing.values(), rows):
+                future.set_result(row)
+        return [future.result() for future in requested]
 
     def clear(self):
         with self._lock:

@@ -9,7 +9,12 @@ descriptions (up to 5 roles) and generates:
 5. Consolidated multi-role PDF report export.
 """
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
+import logging
+import math
+from queue import Empty, Queue
+from threading import Lock, Thread
+from time import monotonic
 from datetime import date
 import re
 from typing import Any, Dict, List, Optional, Tuple
@@ -19,6 +24,8 @@ from fpdf import FPDF
 from analyzer.job_matcher import match_resume_to_job
 from analyzer.embedding_cache import current_cache, embedding_scope
 from analyzer.semantic_matcher import get_embedding_model
+
+logger = logging.getLogger(__name__)
 
 MAX_TARGET_ROLES = 5
 MAX_JD_CHARS = 20000
@@ -114,6 +121,67 @@ def _prepare_unique_roles(
     return prepared, duplicate_warnings
 
 
+def _collect_roles(roles, evaluate, workers, timeout_seconds):
+    """Bound the whole comparison, including queued roles, by one deadline."""
+    if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
+        raise ValueError("timeout_seconds must be positive and finite")
+    deadline = monotonic() + timeout_seconds
+    pending = Queue()
+    outcomes = []
+    for role in roles:
+        outcome = Future()
+        pending.put((role, outcome))
+        outcomes.append(outcome)
+
+    def worker():
+        while monotonic() < deadline:
+            try:
+                role, outcome = pending.get_nowait()
+            except Empty:
+                return
+            if not outcome.set_running_or_notify_cancel():
+                continue
+            try:
+                outcome.set_result(evaluate(role))
+            except Exception as exc:
+                logger.warning("Role evaluation failed (%s)", type(exc).__name__)
+                outcome.set_result(None)
+
+    pool = None
+    try:
+        try:
+            pool = ThreadPoolExecutor(max_workers=workers)
+            for _ in range(workers):
+                pool.submit(worker)
+        except RuntimeError:
+            # The queue also covers submissions that started before the pool failed.
+            logger.warning("Role pool unavailable, starting fallback worker")
+            try:
+                Thread(target=worker, daemon=True).start()
+            except RuntimeError:
+                logger.warning("Fallback worker unavailable")
+        done, unfinished = wait(outcomes, timeout=max(0, deadline - monotonic()))
+        for outcome in unfinished:
+            outcome.cancel()
+    finally:
+        if pool is not None:
+            pool.shutdown(wait=False, cancel_futures=True)
+
+    results, statuses = [], []
+    for role, outcome in zip(roles, outcomes):
+        status = {"role_name": role["role_name"]}
+        if outcome not in done:
+            logger.warning("Role evaluation timed out")
+            status.update(status="timeout", message="Evaluation timed out.")
+        elif outcome.result() is None:
+            status.update(status="failed", message="Evaluation unavailable.")
+        else:
+            results.append(outcome.result())
+            status.update(status="success")
+        statuses.append(status)
+    return results, statuses
+
+
 @embedding_scope()
 def compare_resume_to_roles(
     found_skills: List[str],
@@ -121,6 +189,7 @@ def compare_resume_to_roles(
     resume_text: Optional[str] = None,
     resume_sections: Optional[Dict[str, str]] = None,
     max_workers: int = 5,
+    timeout_seconds: float = 30.0,
 ) -> Dict[str, Any]:
     """Compare one resume against multiple target job descriptions concurrently.
 
@@ -129,32 +198,20 @@ def compare_resume_to_roles(
     """
     unique_roles, duplicate_warnings = _prepare_unique_roles(target_roles)
 
-    if not unique_roles:
-        return {
-            "has_roles": False,
-            "total_roles_evaluated": 0,
-            "ranked_roles": [],
-            "skill_matrix": [],
-            "common_skills": [],
-            "role_specific_skills": {},
-            "radar_chart": {"axes": [], "overall_scores": [], "keyword_scores": []},
-            "strategic_recommendations": [],
-            "best_fit_role": None,
-            "least_upskilling_role": None,
-            "high_roi_skills": [],
-            "duplicate_warnings": duplicate_warnings,
-        }
-
-    # Pre-warm cached embedding model safely before spawning threads (no-op if offline/unavailable)
-    try:
-        get_embedding_model()
-    except Exception:
-        pass
-
     skills_list = list(found_skills or [])
+    model_lock = Lock()
+    warmed = False
 
     @embedding_scope(shared=current_cache())
     def _evaluate_single(role_item: Dict[str, str]) -> Dict[str, Any]:
+        nonlocal warmed
+        with model_lock:
+            if not warmed:
+                try:
+                    get_embedding_model()
+                except Exception:
+                    logger.warning("Semantic model unavailable during warmup")
+                warmed = True
         role_name = role_item["role_name"]
         jd_text = role_item["job_description"]
         match_res = match_resume_to_job(
@@ -163,6 +220,8 @@ def compare_resume_to_roles(
             resume_text=resume_text,
             resume_sections=resume_sections,
         )
+        if match_res.get("match_percentage") is None:
+            raise ValueError("Missing role score")
         missing = match_res.get("missing_skills") or []
         overall_pct = int(match_res.get("match_percentage") or 0)
         return {
@@ -182,11 +241,33 @@ def compare_resume_to_roles(
         }
 
     workers = max(1, min(max_workers, len(unique_roles)))
-    try:
-        with ThreadPoolExecutor(max_workers=workers) as executor:
-            raw_results = list(executor.map(_evaluate_single, unique_roles))
-    except RuntimeError:
-        raw_results = [_evaluate_single(item) for item in unique_roles]
+    raw_results, statuses = _collect_roles(
+        unique_roles, _evaluate_single, workers, timeout_seconds
+    ) if unique_roles else ([], [])
+    unavailable = [entry for entry in statuses if entry["status"] != "success"]
+    metadata = {
+        "role_statuses": statuses,
+        "unavailable_roles": unavailable,
+        "total_roles_requested": len(unique_roles),
+        "status": ("empty" if not unique_roles else "failed" if not raw_results
+                   else "partial" if unavailable else "success"),
+    }
+    if not raw_results:
+        return {
+            **metadata,
+            "has_roles": False,
+            "total_roles_evaluated": 0,
+            "ranked_roles": [],
+            "skill_matrix": [],
+            "common_skills": [],
+            "role_specific_skills": {},
+            "radar_chart": {"axes": [], "overall_scores": [], "keyword_scores": []},
+            "strategic_recommendations": [],
+            "best_fit_role": None,
+            "least_upskilling_role": None,
+            "high_roi_skills": [],
+            "duplicate_warnings": duplicate_warnings,
+        }
 
     # Rank from highest compatibility score to lowest (tie-break: keyword match, fewer gaps, title)
     ranked_roles = sorted(
@@ -304,6 +385,7 @@ def compare_resume_to_roles(
     }
 
     return {
+        **metadata,
         "has_roles": True,
         "total_roles_evaluated": len(ranked_roles),
         "ranked_roles": ranked_roles,
@@ -357,6 +439,9 @@ def build_multi_role_pdf(multi_role_data: Dict[str, Any], resume_score: Optional
     pdf.ln(3)
     pdf.set_font("Helvetica", "", 10)
     pdf.set_text_color(*dark_text)
+
+    for role in multi_role_data.get("unavailable_roles") or []:
+        _pdf_write(pdf, f"Excluded from rankings: {role['role_name']} - {role['message']}")
 
     if not ranked_roles:
         _pdf_write(pdf, "No target roles were evaluated.")
