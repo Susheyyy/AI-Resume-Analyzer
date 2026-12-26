@@ -48,12 +48,118 @@ ROLE_DEVOPS = {
 
 class TestMultiRolePortfolioMatcher(unittest.TestCase):
 
+    def test_partial_ranking_preserves_zero_and_never_retries(self):
+        def match(skills, jd, **kwargs):
+            if jd == "bad":
+                raise RuntimeError("sensitive resume text")
+            return {"match_percentage": 0 if jd == "zero" else 90, "required_skills": ["SQL"]}
+
+        with patch("analyzer.batch_matcher.match_resume_to_job", side_effect=match) as mock, \
+                self.assertLogs("analyzer.batch_matcher") as logs:
+            result = compare_resume_to_roles([], ["zero", "bad", "top"])
+        self.assertEqual(mock.call_count, 3)
+        self.assertEqual(result["status"], "partial")
+        self.assertEqual(result["radar_chart"]["overall_scores"], [90, 0])
+        self.assertEqual([r["rank"] for r in result["ranked_roles"]], [1, 2])
+        self.assertEqual(result["skill_matrix"][0]["required_count"], 2)
+        self.assertEqual(result["unavailable_roles"][0]["status"], "failed")
+        self.assertNotIn("sensitive resume text", json.dumps(result) + str(logs.output))
+
+    def test_multiple_failures_and_pool_fallback(self):
+        with patch("analyzer.batch_matcher.ThreadPoolExecutor", side_effect=RuntimeError), \
+                patch("analyzer.batch_matcher.match_resume_to_job",
+                      side_effect=[ValueError(), {"match_percentage": 12}, RuntimeError()]) as match:
+            result = compare_resume_to_roles([], ["first", "second", "third"])
+        self.assertEqual(match.call_count, 3)
+        self.assertEqual(result["total_roles_evaluated"], 1)
+        self.assertEqual(len(result["unavailable_roles"]), 2)
+        self.assertEqual(result["best_fit_role"]["match_percentage"], 12)
+
+    def test_partial_submission_does_not_repeat_roles(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        class InterruptedPool(ThreadPoolExecutor):
+            submitted = False
+
+            def submit(self, fn, *args, **kwargs):
+                if self.submitted:
+                    raise RuntimeError("worker unavailable")
+                self.submitted = True
+                return super().submit(fn, *args, **kwargs)
+
+        with patch("analyzer.batch_matcher.ThreadPoolExecutor", InterruptedPool), \
+                patch("analyzer.batch_matcher.match_resume_to_job", return_value={"match_percentage": 0}) as match:
+            result = compare_resume_to_roles([], ["first", "second", "third"])
+        self.assertEqual(result["status"], "success")
+        self.assertCountEqual([call.args[1] for call in match.call_args_list], ["first", "second", "third"])
+
+    def test_partial_report_lists_unavailable_roles(self):
+        with patch("analyzer.batch_matcher.match_resume_to_job",
+                   side_effect=[{"match_percentage": 70}, ValueError()]):
+            result = compare_resume_to_roles([], [ROLE_BACKEND, ROLE_DEVOPS], max_workers=1)
+        with patch("analyzer.batch_matcher.FPDF") as writer, patch("analyzer.batch_matcher._pdf_write") as write:
+            writer.return_value.output.return_value = b"report"
+            self.assertEqual(build_multi_role_pdf(result), b"report")
+        lines = [call.args[1] for call in write.call_args_list]
+        self.assertTrue(any("Excluded from rankings: DevOps Engineer" in line for line in lines))
+        self.assertTrue(any("#1 Backend Engineer" in line for line in lines))
+
+    def test_timeout_does_not_wait_for_encoder_cleanup(self):
+        from threading import Event
+        from time import monotonic
+        from analyzer.embedding_cache import current_cache
+
+        release = Event()
+
+        def match(skills, jd, **kwargs):
+            if jd == "slow":
+                def encode(model, texts):
+                    release.wait(4)
+                    return [None]
+                current_cache().resolve(object(), ["slow"], encode)
+            return {"match_percentage": 60}
+
+        try:
+            with patch("analyzer.batch_matcher.match_resume_to_job", side_effect=match):
+                start = monotonic()
+                result = compare_resume_to_roles([], ["slow", "fast"], timeout_seconds=0.25)
+                self.assertLess(monotonic() - start, 2)
+        finally:
+            release.set()
+        self.assertEqual(result["unavailable_roles"][0]["status"], "timeout")
+        self.assertEqual(result["total_roles_evaluated"], 1)
+
+    def test_partial_and_failed_uploads(self):
+        def upload(path):
+            with mock_resume_document(CANDIDATE_RESUME):
+                return app.test_client().post(path, data={
+                    "resume": (io.BytesIO(b"%PDF-1.4 mock"), "resume.pdf"),
+                    "target_role_titles[]": ["Backend", "DevOps"],
+                    "target_role_jds[]": ["first", "second"],
+                })
+
+        with patch("analyzer.batch_matcher.match_resume_to_job",
+                   side_effect=RuntimeError("private details")):
+            response = upload("/api/analyze")
+            self.assertEqual(response.status_code, 503)
+            self.assertEqual(response.json["multi_role_match"]["status"], "failed")
+            self.assertNotIn(b"private details", response.data)
+            self.assertEqual(upload("/analyze").status_code, 503)
+        for path in ("/analyze", "/api/analyze"):
+            with patch("analyzer.batch_matcher.match_resume_to_job",
+                       side_effect=[{"match_percentage": 85}, ValueError()]):
+                response = upload(path)
+            self.assertEqual(response.status_code, 200)
+            if response.is_json:
+                self.assertEqual(response.json["multi_role_match"]["status"], "partial")
+            else:
+                self.assertIn(b"Evaluation unavailable", response.data)
+
     def test_shared_embeddings_across_roles(self):
         from tests.test_embedding_cache import Encoder
 
         model = Encoder()
-        with patch("analyzer.batch_matcher.get_embedding_model", return_value=model), \
-                patch("analyzer.semantic_matcher.get_embedding_model", return_value=model):
+        with patch("analyzer.semantic_matcher.get_embedding_model", return_value=model):
             result = compare_resume_to_roles(
                 ["Python"], [ROLE_BACKEND, ROLE_FULLSTACK, ROLE_DEVOPS],
                 resume_text="candidate", resume_sections={"summary": "backend engineer"},
