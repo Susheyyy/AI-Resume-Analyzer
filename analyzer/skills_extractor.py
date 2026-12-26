@@ -165,7 +165,7 @@ def extract_skills(
     resume_text: Optional[str],
     custom_dictionary: Optional[Any] = None,
     dictionary_path: Optional[str] = None,
-    *, expand_hierarchy=False,
+    expand_hierarchy: bool = False,
 ) -> List[str]:
     """Return the canonical names of the skills found in the resume text.
 
@@ -175,10 +175,18 @@ def extract_skills(
 
     Loads the dictionary dynamically during analysis to immediately reflect
     file modifications or custom dictionary specifications.
+
+    When expand_hierarchy=True, also includes parent skills from the taxonomy.
+    A boolean second positional argument retains the taxonomy API's behavior.
     """
+    if isinstance(custom_dictionary, bool):
+        expand_hierarchy = custom_dictionary
+        custom_dictionary = None
     dict_source = dictionary_path or custom_dictionary
-    skills = _MANAGER.extract_skills(resume_text, custom_dictionary=dict_source)
-    return expand_related_skills(skills) if expand_hierarchy else skills
+    found_skills = _MANAGER.extract_skills(resume_text, custom_dictionary=dict_source)
+    if expand_hierarchy:
+        return expand_related_skills(found_skills, include_parents=True)
+    return found_skills
 
 
 def get_suggestions(found_skills):

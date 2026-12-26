@@ -28,6 +28,7 @@ from analyzer.resume_comparison import analyze_version, compare_versions
 from analyzer.suggestions import generate_recommendations
 from analyzer.keyword_analyzer import analyze_keywords
 from analyzer.ats_checker import analyze_ats
+from analyzer.clarity_auditor import audit_resume_clarity
 from analyzer.integrity_verifier import verify_resume_integrity
 from analyzer.cover_letter_generator import export_cover_letter, generate_cover_letter
 from analyzer.embedding_cache import embedding_scope
@@ -35,6 +36,7 @@ from analyzer.batch_matcher import build_multi_role_pdf, compare_resume_to_roles
 from analyzer.interview_generator import generate_interview_questions
 from analyzer.ats_compliance_auditor import audit_ats_compliance
 from analyzer.job_matcher import match_resume_to_job
+from analyzer.portfolio_validator import validate_portfolio
 from analyzer.skill_proficiency import estimate_skill_proficiency
 from analyzer.revision_diff import compare_resume_revisions
 from analyzer.report_generator import build_report
@@ -99,7 +101,6 @@ class ResumeRequest(Request):
 
 
 app = Flask(__name__)
-app.register_blueprint(api_v1)
 app.request_class = ResumeRequest
 app.secret_key = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
 
@@ -112,6 +113,16 @@ app.config["ROADMAP_DATABASE"] = os.environ.get(
 # Ensure dedicated temporary upload directory exists with restricted permissions
 get_temp_upload_dir(app.config["UPLOAD_FOLDER"])
 cleanup_stale_temp_files(app.config["UPLOAD_FOLDER"])
+
+
+app.register_blueprint(api_v1)
+
+
+@app.errorhandler(413)
+def handle_request_entity_too_large(error):
+    if request.path.startswith("/api/v1/"):
+        return error_response(413, "PayloadTooLarge", "Uploaded file or request body exceeds size limit.")
+    return error, 413
 
 
 @app.route("/")
@@ -294,6 +305,12 @@ def analyze():
             found_skills=found_skills,
         )
 
+        # Portfolio & Link Signal Validation (offline-safe defaults)
+        portfolio_audit = validate_portfolio(resume_text, check_reachability=False)
+
+        # Tone, Buzzword & Passive Voice Clarity Audit
+        clarity_audit = audit_resume_clarity(resume_text)
+
         # Job Description Matching
         job_match = match_resume_to_job(
             found_skills,
@@ -407,6 +424,8 @@ def analyze():
             "achievements": achievements,
             "recommendations": recommendations,
             "job_match": job_match,
+            "clarity_audit": clarity_audit,
+            "portfolio_audit": portfolio_audit,
             "skill_proficiency": skill_proficiency,
             "integrity_audit": integrity_audit,
             "duplicate_analysis": duplicate_analysis,
@@ -506,6 +525,8 @@ def analyze():
             recommendations=recommendations,
             keyword_analysis=keyword_analysis,
             ats_result=ats_result,
+            clarity_audit=clarity_audit,
+            portfolio_audit=portfolio_audit,
             skill_proficiency=skill_proficiency,
             integrity_audit=integrity_audit,
             cover_letter=cover_letter,
