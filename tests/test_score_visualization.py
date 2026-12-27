@@ -69,6 +69,7 @@ class ScoreRingTests(unittest.TestCase):
     def page_for_score(self, score):
         """Render the results page when the backend returns this score."""
         score_data = {
+            **calculate_resume_score(SAMPLE_RESUME),
             "score": score,
             "breakdown": BREAKDOWN,
             "detected_skills": [],
@@ -76,7 +77,7 @@ class ScoreRingTests(unittest.TestCase):
         }
 
         with mock_resume_document(SAMPLE_RESUME), \
-                patch("app.calculate_resume_score", return_value=score_data):
+                patch("analyzer.scoring_profiles.calculate_resume_score", return_value=score_data):
             return self.upload()
 
     @staticmethod
