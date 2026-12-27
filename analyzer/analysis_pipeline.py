@@ -11,6 +11,9 @@ from analyzer.credentials_detector import detect_achievements, detect_certificat
 from analyzer.duplicate_detector import detect_duplicates
 from analyzer.impact_analyzer import analyze_quantifiable_impact
 from analyzer.interview_generator import generate_interview_questions
+from analyzer.clarity_auditor import audit_resume_clarity
+from analyzer.portfolio_validator import validate_portfolio
+from analyzer.learning_planner import build_learning_plan
 from analyzer.job_matcher import match_resume_to_job
 from analyzer.keyword_analyzer import analyze_keywords
 from analyzer.multilingual import normalize_multilingual_resume
@@ -31,7 +34,8 @@ from analyzer.timeline_checker import check_timeline_consistency
 
 
 def analyze_resume(
-    document, filepath, *, job_description="", target_role=None, target_roles=(), runner=None, profile_key="auto"
+    document, filepath, *, job_description="", target_role=None, target_roles=(), runner=None,
+    profile_key="auto", plan_weeks=None,
 ):
     runner = runner or AnalyzerRunner()
     run = runner.run
@@ -78,6 +82,10 @@ def analyze_resume(
         "calibration", score_with_profile, resume_text, profile_key=profile_key,
         job_description=job_description, found_skills=found_skills, baseline=score_data,
     )
+    context.results["portfolio_audit"] = run(
+        "portfolio_audit", validate_portfolio, resume_text, check_reachability=False,
+    )
+    context.results["clarity_audit"] = run("clarity_audit", audit_resume_clarity, resume_text)
     context.results["integrity_audit"] = run(
         "integrity_audit", verify_resume_integrity, resume_text, resume_sections=resume_sections,
         found_skills=found_skills, requires=("skills", "resume_sections"),
@@ -89,6 +97,13 @@ def analyze_resume(
 
     _analyze_content(context, filepath)
     _analyze_roles(context, target_roles, is_multilingual)
+    job_match = context.results["job_match"]
+    context.results["learning_plan"] = None
+    if job_match and job_match.get("has_job_description"):
+        context.results["learning_plan"] = run(
+            "learning_plan", build_learning_plan, job_match.get("missing_skills", []),
+            job_description=job_description, weeks=plan_weeks, requires=("job_match",),
+        )
     context.anonymized = run(
         "anonymized",
         anonymize_resume,
