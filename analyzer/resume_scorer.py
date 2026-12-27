@@ -9,7 +9,8 @@ transparent explanations and improvement suggestions for each category.
 import re
 from typing import Dict, List, Optional, Any
 
-from analyzer.skills_extractor import get_skill_dictionary_manager
+from analyzer.skill_context import demonstrated_skills
+from analyzer.skills_extractor import extract_skill_context, get_skill_dictionary_manager
 
 # Maximum points allocated to each category (total = 100)
 CATEGORY_MAX_SCORES: Dict[str, int] = {
@@ -46,12 +47,14 @@ def calculate_resume_score(
     extracted_links: Optional[Dict[str, Any]] = None,
     *,
     include_spans: bool = False,
+    skill_context: Optional[Dict] = None,
 ) -> Dict[str, Any]:
     """Calculate an explainable resume score with multi-category breakdown.
 
     Args:
         text: Plain text extracted from candidate's resume.
         extracted_links: Optional structured link summary from link_extractor.
+        skill_context: Optional precomputed classification for this text.
         include_spans: Attach text offsets to relevant category details.
 
     Returns:
@@ -193,16 +196,13 @@ def calculate_resume_score(
     # 3. Technical Skills (20 Marks)
     # Use the centralized skill dictionary (excluding Soft Skills) so modern
     # stacks and aliases are recognized without double-counting C++ as C.
-    skill_manager = get_skill_dictionary_manager()
-    tech_categories = {
-        cat: skills
-        for cat, skills in skill_manager.get_categories().items()
-        if cat.lower() != "soft skills"
+    if skill_context is None:
+        skill_context = extract_skill_context(text)
+    technical = {
+        name for category, skills in get_skill_dictionary_manager().get_categories().items()
+        if category.lower() != "soft skills" for name in skills
     }
-    detected_skills = skill_manager.extract_skills(
-        text,
-        custom_dictionary=tech_categories if tech_categories else None,
-    )
+    detected_skills = [name for name in demonstrated_skills(skill_context) if name in technical]
 
     skills_score = min(len(detected_skills) * 2, 20)
 
