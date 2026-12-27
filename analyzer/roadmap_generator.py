@@ -7,6 +7,8 @@ actionable, concrete improvement tasks.
 
 from typing import Any, Dict, List, Optional, Set
 
+from analyzer.scoring_engine import profile_snapshot
+
 
 def get_priority_weight(priority: str) -> int:
     """Return numeric sorting weight for a priority string."""
@@ -24,6 +26,7 @@ def generate_roadmap(
     skill_gap: Optional[Dict[str, Any]] = None,
     recommendations: Optional[List[Dict[str, Any]]] = None,
     target_role: Optional[str] = None,
+    scoring_profile=None,
 ) -> Dict[str, Any]:
     """Generate a structured, prioritized 3-phase improvement roadmap from actual analysis results.
 
@@ -41,6 +44,8 @@ def generate_roadmap(
     Returns:
         Structured roadmap dictionary with phases, prioritized tasks, and metrics.
     """
+    profile = scoring_profile or profile_snapshot()
+    limits, rules = profile["weights"], profile["rules"]
     breakdown = score_breakdown or {}
     skills = found_skills or []
     ats = ats_result or {}
@@ -86,8 +91,8 @@ def generate_roadmap(
     # ==========================================
 
     # Contact Information
-    contact_pts = breakdown.get("Contact Information", 10)
-    if contact_pts < 10:
+    contact_pts = breakdown.get("Contact Information", limits["Contact Information"])
+    if contact_pts < limits["Contact Information"]:
         phase_1_tasks.append(
             make_task(
                 title="Add Complete Contact Information in Header",
@@ -100,8 +105,8 @@ def generate_roadmap(
         )
 
     # Professional Summary
-    summary_pts = breakdown.get("Professional Summary", 10)
-    if summary_pts < 10:
+    summary_pts = breakdown.get("Professional Summary", limits["Professional Summary"])
+    if summary_pts < limits["Professional Summary"]:
         phase_1_tasks.append(
             make_task(
                 title=f"Write a Targeted Professional Summary for {role_name}",
@@ -114,8 +119,8 @@ def generate_roadmap(
         )
 
     # Missing Sections (Education, Experience, Projects)
-    edu_pts = breakdown.get("Education", 15)
-    if edu_pts < 15:
+    edu_pts = breakdown.get("Education", limits["Education"])
+    if edu_pts < limits["Education"]:
         phase_1_tasks.append(
             make_task(
                 title="Add Education Credentials Section",
@@ -127,8 +132,8 @@ def generate_roadmap(
             )
         )
 
-    exp_pts = breakdown.get("Experience", 15)
-    if exp_pts < 15:
+    exp_pts = breakdown.get("Experience", limits["Experience"])
+    if exp_pts < limits["Experience"]:
         phase_1_tasks.append(
             make_task(
                 title="Add Work Experience / Internship Section",
@@ -140,8 +145,8 @@ def generate_roadmap(
             )
         )
 
-    proj_pts = breakdown.get("Projects", 20)
-    if proj_pts < 20:
+    proj_pts = breakdown.get("Projects", limits["Projects"])
+    if proj_pts < limits["Projects"]:
         phase_1_tasks.append(
             make_task(
                 title="Create a Technical Projects Section",
@@ -169,12 +174,12 @@ def generate_roadmap(
             )
 
     # Readability / Headings
-    readability_pts = breakdown.get("Readability", 10)
-    if readability_pts < 10:
+    readability_pts = breakdown.get("Readability", limits["Readability"])
+    if readability_pts < limits["Readability"]:
         phase_1_tasks.append(
             make_task(
                 title="Standardize Section Headings and Layout Structure",
-                description="Organize content under conventional headings (Skills, Experience, Education, Projects) and expand brief sections to at least 150 words.",
+                description=f"Use at least {rules['min_headings']} recognized headings and {rules['min_words']} words.",
                 priority="High",
                 phase_num=1,
                 category="Formatting & Structure",
@@ -202,7 +207,7 @@ def generate_roadmap(
 
     # Quantifiable achievement metrics (from recommendations or ats score)
     ats_score = ats.get("score", 100)
-    if ats_score < 80 or resume_score < 80:
+    if ats_score < 80 or resume_score < rules["roadmap_percent"]:
         phase_2_tasks.append(
             make_task(
                 title="Quantify Work Achievements with Numbers and Percentages",
@@ -233,7 +238,11 @@ def generate_roadmap(
         )
 
     # Technical Skills count check
-    if len(skills) < 8 or breakdown.get("Technical Skills", 20) < 16:
+    target = rules["roadmap_percent"] / 100
+    skill_max = limits["Technical Skills"]
+    if breakdown.get("Technical Skills", skill_max) < skill_max * target or (
+        "Technical Skills" not in breakdown and len(skills) < rules["skill_target"] * target
+    ):
         phase_2_tasks.append(
             make_task(
                 title="Categorize and Expand Technical Skills Section",
@@ -380,6 +389,7 @@ def generate_roadmap(
         "summary": summary,
         "target_role": role_name,
         "resume_score": resume_score,
+        "scoring_profile": profile,
         "total_tasks": total_tasks,
         "completed_tasks": 0,
         "completion_percentage": 0,

@@ -4,15 +4,32 @@ from datetime import date
 
 from fpdf import FPDF
 
+from analyzer.resume_scorer import CATEGORY_MAX_SCORES as MAX_MARKS
+
 PURPLE = (112, 84, 217)
 TEXT = (40, 40, 60)
 
-# Highest mark for each score part (same numbers as score_limits in result.html)
-MAX_MARKS = {
-    "Contact Information": 10, "Professional Summary": 10,
-    "Technical Skills": 20, "Education": 15,
-    "Experience": 15, "Projects": 20, "Readability": 10,
-}
+def _report_profile(data):
+    profile = data.get("scoring_profile") or data.get("calibration") or {}
+    if not isinstance(profile, dict):
+        return None, MAX_MARKS
+    weights = profile.get("weights")
+    if not isinstance(weights, dict) or set(weights) != set(MAX_MARKS) or not all(
+        type(n) is int and n > 0 for n in weights.values()
+    ) or sum(weights.values()) != 100:
+        return None, MAX_MARKS
+    label = profile.get("label") or profile.get("profile_label") or "Selected"
+    version = profile.get("version")
+    suffix = f" (rules v{version})" if version else ""
+    return f"Scoring profile: {label}{suffix}", weights
+
+
+def _criteria(data):
+    formulas = data.get("category_formulas")
+    if isinstance(formulas, dict):
+        for name in MAX_MARKS:
+            if isinstance(formulas.get(name), str):
+                yield f"{name}: {formulas[name]}"
 
 
 def _write(pdf, text):
@@ -39,8 +56,11 @@ def _score_section(pdf, data):
     pdf.cell(0, 14, f"{data.get('score', 0)} / 100", new_x="LMARGIN", new_y="NEXT")
     pdf.set_font("Helvetica", "", 11)
 
+    label, limits = _report_profile(data)
+    if label:
+        _write(pdf, label)
     for name, marks in data.get("breakdown", {}).items():
-        top = max(1, MAX_MARKS.get(name, 10))
+        top = max(1, limits.get(name, 10))
         marks = max(0, marks or 0)
         pdf.cell(60, 7, name)
         x, y = pdf.get_x(), pdf.get_y() + 2
@@ -70,6 +90,8 @@ def build_report(data):
     pdf.set_text_color(*TEXT)
 
     _score_section(pdf, data)
+    for criterion in _criteria(data):
+        _write(pdf, criterion)
 
     _heading(pdf, "Skills Detected")
     _write(pdf, ", ".join(data.get("skills", [])) or "No matching skills detected.")
@@ -164,14 +186,18 @@ def build_txt_report(data):
     lines.append(f"Score: {score} / 100")
     lines.append("")
 
+    label, limits = _report_profile(data)
+    if label:
+        lines.append(label)
     breakdown = data.get("breakdown") or {}
     if breakdown:
         lines.append("Score Breakdown:")
         for name, marks in breakdown.items():
-            top = MAX_MARKS.get(name, 10)
+            top = limits.get(name, 10)
             lines.append(f"  - {name}: {marks} / {top}")
     else:
         lines.append("Score Breakdown: (No breakdown details available)")
+    lines.extend(_criteria(data))
     lines.append("")
 
     # Skills Detected
