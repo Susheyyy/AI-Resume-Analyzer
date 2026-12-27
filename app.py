@@ -17,6 +17,8 @@ from flask import (
     Flask, Request, abort, jsonify, redirect, render_template, request,
     send_file, session, url_for,
 )
+from analyzer.embedding_cache import embedding_scope
+from analyzer.learning_planner import export_learning_plan_json, export_learning_plan_markdown
 from analyzer.analysis_pipeline import analyze_resume
 from analyzer.analyzer_runner import AnalyzerRunner
 from analyzer.anonymizer import build_blind_screening_pdf
@@ -92,6 +94,7 @@ def home():
 
 @app.route("/analyze", methods=["POST"])
 @app.route("/api/analyze", methods=["POST"])
+@embedding_scope()
 def analyze():
 
     filepath = None
@@ -138,8 +141,10 @@ def analyze():
             for title, jd in zip_longest(role_titles, role_jds, fillvalue="")
             if jd and jd.strip()
         ]
+        raw_weeks = str(inputs.get("plan_weeks", "")).strip()
         context = analyze_resume(
             document, filepath, job_description=job_description, target_role=target_role,
+            plan_weeks=int(raw_weeks) if raw_weeks in ("4", "8") else None,
             target_roles=target_roles, runner=runner, profile_key=inputs.get("scoring_profile", "auto"),
         )
         roadmap_id = run("roadmap_storage", _persist_roadmap, context.results["roadmap"],
@@ -163,6 +168,8 @@ def analyze():
         )
         return render_template(
             "result.html", **context.template_data(roadmap_id),
+            learning_plan_json=export_learning_plan_json(context.results["learning_plan"])
+            if context.results.get("learning_plan") else "",
             cover_letter=cover_letter, cover_letter_json=json.dumps(cover_letter),
         )
 
@@ -424,6 +431,64 @@ def integrity_check_route():
         }), 400
     return jsonify(result)
 
+@app.route("/export-learning-plan", methods=["POST"])
+def export_learning_plan():
+    """Download the generated multi-week skill-gap learning plan as Markdown or JSON."""
+    export_format = (request.form.get("format") or "markdown").strip().lower()
+    raw_plan = request.form.get("plan_json", "")
+
+    try:
+        plan_data = json.loads(raw_plan)
+        if not isinstance(plan_data, dict):
+            raise ValueError("Plan payload must be a JSON object.")
+    except Exception:
+        return "Invalid learning plan data. Please run the analysis again.", 400
+
+    if export_format in ("json",):
+        content = export_learning_plan_json(plan_data)
+        return send_file(
+            io.BytesIO(content.encode("utf-8")),
+            mimetype="application/json",
+            as_attachment=True,
+            download_name="skill-gap-learning-plan.json",
+        )
+
+    content = export_learning_plan_markdown(plan_data)
+    return send_file(
+        io.BytesIO(content.encode("utf-8")),
+        mimetype="text/markdown; charset=utf-8",
+        as_attachment=True,
+        download_name="skill-gap-learning-plan.md",
+    )
+def _extract_optional_compare_upload(file_storage):
+    """Safely extract text from an optional PDF/DOCX upload for comparison."""
+    if not file_storage or not file_storage.filename:
+        return None, None
+
+    original_name = file_storage.filename
+    extension = os.path.splitext(original_name)[1].lower()
+    if extension not in ALLOWED_EXTENSIONS:
+        return None, "Only PDF and DOCX files are allowed for resume comparison."
+
+    safe_name = secure_filename(original_name)
+    if not safe_name:
+        return None, "Invalid filename."
+
+    temp_path = os.path.join(app.config["UPLOAD_FOLDER"], f"{uuid.uuid4().hex}_{safe_name}")
+    try:
+        file_storage.save(temp_path)
+        extracted = extract_resume_text(temp_path)
+        return extracted or "", None
+    except DocxReadError as error:
+        return None, str(error)
+    except Exception:
+        return None, "Unable to read the uploaded file for comparison."
+    finally:
+        if os.path.exists(temp_path):
+            try:
+                os.remove(temp_path)
+            except OSError:
+                pass
 @app.route("/download-cover-letter", methods=["POST"])
 def download_cover_letter():
 
