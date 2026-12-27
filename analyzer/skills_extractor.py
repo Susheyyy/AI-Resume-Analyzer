@@ -161,13 +161,18 @@ def reload_skills_dictionary() -> None:
     _SKILL_PATTERNS = _MANAGER.get_patterns()
 
 
+def extract_skill_context(resume_text, custom_dictionary=None, dictionary_path=None):
+    """Return per-skill status and evidence for the supplied resume."""
+    return _MANAGER.extract_skill_context(resume_text, dictionary_path or custom_dictionary)
+
+
 def extract_skills(
     resume_text: Optional[str],
     custom_dictionary: Optional[Any] = None,
     dictionary_path: Optional[str] = None,
     expand_hierarchy: bool = False,
 ) -> List[str]:
-    """Return the canonical names of the skills found in the resume text.
+    """Return the canonical names of demonstrated skills found in the resume text.
 
     Every skill appears once, even if it is written in several ways
     ("JavaScript", "JS", "javascript"). The list follows the order of

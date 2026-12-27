@@ -10,6 +10,8 @@ import os
 import re
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from analyzer.skill_context import classify_skills, demonstrated_skills
+
 logger = logging.getLogger(__name__)
 
 # Terms that are common English words or letters requiring contextual matching
@@ -346,15 +348,11 @@ class SkillDictionaryManager:
         resume_text: Optional[str],
         custom_dictionary: Optional[Any] = None
     ) -> List[str]:
-        """Extract skills from text dynamically.
+        """Return demonstrated skills in canonical dictionary order."""
+        return demonstrated_skills(self.extract_skill_context(resume_text, custom_dictionary))
 
-        If a custom dictionary (dict or filepath) is provided, it is dynamically
-        normalized and compiled for this extraction.
-        """
-        text = resume_text or ""
-        if not text.strip():
-            return []
-
+    def extract_skill_context(self, resume_text, custom_dictionary=None):
+        """Resolve all mentions using the same dynamic patterns as extraction."""
         # If custom dictionary provided, compile dynamically
         if custom_dictionary:
             if isinstance(custom_dictionary, str):
@@ -365,12 +363,7 @@ class SkillDictionaryManager:
         else:
             patterns = self.get_patterns()
 
-        found_skills = []
-        for skill, skill_patterns in patterns:
-            if any(pattern.search(text) for pattern in skill_patterns):
-                found_skills.append(skill)
-
-        return found_skills
+        return classify_skills(resume_text, patterns)
 
     def add_skill(
         self,
