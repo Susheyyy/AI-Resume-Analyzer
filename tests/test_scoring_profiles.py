@@ -1,6 +1,6 @@
 import io
 import unittest
-from unittest.mock import patch
+from tests.extraction_helpers import mock_resume_document
 
 from analyzer.resume_scorer import calculate_resume_score
 from analyzer.scoring_profiles import (
@@ -144,7 +144,7 @@ class TestScoringProfiles(unittest.TestCase):
         self.assertIn(b"student_fresher", home_resp.data)
         self.assertIn(b"senior_lead", home_resp.data)
 
-        with patch("app.extract_resume_text", return_value=SENIOR_RESUME):
+        with mock_resume_document(SENIOR_RESUME):
             resp = client.post(
                 "/analyze",
                 data={
