@@ -202,11 +202,9 @@
                             name="scoring_profile"
                             style="width: 100%; padding: 12px 14px; border: 1px solid #ddd8f3; border-radius: 12px; font-family: inherit; font-size: 13px; background: #ffffff;">
                         <option value="auto" selected>Auto-Detect Best Profile (Recommended)</option>
-                        <option value="default">Standard Baseline (Default Fixed Weights)</option>
-                        <option value="student_fresher">Student / Fresher (Projects &amp; Education Focus)</option>
-                        <option value="backend_fullstack">Backend / Full Stack Engineer</option>
-                        <option value="data_ml_engineer">Data / ML Engineer</option>
-                        <option value="senior_lead">Senior / Staff / Lead Engineer (Experience Focus)</option>
+                        {% for key, profile in scoring_profiles.items() %}
+                        <option value="{{ key }}">{{ profile.label }}</option>
+                        {% endfor %}
                     </select>
                 </div>
                 <!-- Multi-Role Portfolio Matcher (Compare up to 5 Target Roles) -->

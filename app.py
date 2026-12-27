@@ -24,7 +24,7 @@ from analyzer.ocr import OCRError
 from analyzer.section_detector import extract_sections, section_evidence_references
 from analyzer.skill_context import demonstrated_skills
 from analyzer.skills_extractor import extract_skill_context, get_suggestions
-from analyzer.resume_scorer import calculate_resume_score
+from analyzer.resume_scorer import CATEGORY_MAX_SCORES
 from analyzer.resume_comparison import analyze_version, compare_versions
 from analyzer.suggestions import generate_recommendations
 from analyzer.keyword_analyzer import analyze_keywords
@@ -107,6 +107,7 @@ class ResumeRequest(Request):
 
 
 app = Flask(__name__)
+app.jinja_env.globals.update(scoring_profiles=SCORING_PROFILES, default_limits=CATEGORY_MAX_SCORES)
 app.request_class = ResumeRequest
 app.secret_key = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
 
@@ -203,7 +204,12 @@ def analyze():
         # Job description (optional) and scoring profile selection (Issue #161)
         job_description = request.form.get("job_description", "")
         job_description = job_description[:MAX_JOB_DESCRIPTION_LENGTH]
-        selected_profile = request.form.get("scoring_profile", "auto")
+        selected_profile = request.form.get("scoring_profile", "default").strip().lower()
+        if selected_profile != "auto" and selected_profile not in SCORING_PROFILES:
+            return format_error_response(
+                message="Unknown scoring profile.", status_code=400,
+                error_code="INVALID_SCORING_PROFILE", request=request,
+            )
 
         # Calculate Role-Calibrated Resume Score
         calibration = score_with_profile(
@@ -211,19 +217,13 @@ def analyze():
             profile_key=selected_profile,
             job_description=job_description,
             found_skills=found_skills,
+            extracted_links=extracted_links,
+            skill_context=skill_context,
         )
-
-        resume_score = calibration["calibrated_score"]
-        score_breakdown = calibration["calibrated_breakdown"]
-
-        # Section-wise improvement recommendations
+        score_data = calibration.pop("score_data")
+        scoring_profile = score_data["scoring_profile"]
         recommendations = generate_recommendations(resume_text)
-        # Calculate Resume Score
-        score_data = calculate_resume_score(
-            resume_text, extracted_links=extracted_links, skill_context=skill_context
-        )
-
-        resume_score = score_data["score"]
+        resume_score = score_data["score"] or 0
         score_breakdown = score_data["breakdown"]
         category_details = score_data.get("category_details", {})
         overall_explanation = score_data.get("overall_explanation", "")
@@ -377,6 +377,7 @@ def analyze():
         )
         # Generate personalized 3-phase improvement roadmap from actual analysis results
         roadmap = generate_roadmap(
+            scoring_profile=scoring_profile,
             resume_score=resume_score,
             score_breakdown=score_breakdown,
             found_skills=found_skills,
@@ -422,6 +423,8 @@ def analyze():
 
         # Results for the PDF report (sent back by the Download button)
         report = {
+            "scoring_profile": scoring_profile,
+            "category_formulas": score_data["category_formulas"],
             "score": resume_score,
             "breakdown": score_breakdown,
             "skills": found_skills,
@@ -496,6 +499,8 @@ def analyze():
                 "status": "success",
                 "score": resume_score,
                 "score_breakdown": score_breakdown,
+                "scoring_profile": scoring_profile,
+                "category_details": category_details,
                 "skills": found_skills,
                 "skill_count": len(found_skills),
                 "skill_context": skill_context,
@@ -646,17 +651,20 @@ def analyze():
 def compare():
     context = {
         "max_job_length": MAX_JOB_DESCRIPTION_LENGTH,
+        "selected_profile": request.form.get("scoring_profile", "default"),
         "job_description": "",
     }
 
     def upload_error(message, status):
-        page = render_template("compare.html", error=message, **context)
+        page = render_template("compare_scored.html", error=message, **context)
         return page, status
 
     if request.method == "GET":
-        return render_template("compare.html", **context)
+        return render_template("compare_scored.html", **context)
 
     job_description = request.form.get("job_description", "").strip()
+    if context["selected_profile"] not in SCORING_PROFILES:
+        return upload_error("Select a valid shared scoring profile.", 400)
     context["job_description"] = job_description[:MAX_JOB_DESCRIPTION_LENGTH]
     if not job_description:
         return upload_error("Enter the shared job description.", 400)
@@ -690,7 +698,7 @@ def compare():
         )
         try:
             file.save(filepath)
-            result = analyze_version(filepath, job_description, version)
+            result = analyze_version(filepath, job_description, version, profile_key=context["selected_profile"])
             if result is None:
                 return upload_error(
                     f"{label} resume: no readable text was found.", 422
@@ -710,7 +718,7 @@ def compare():
 
     comparison = compare_versions(results["before"], results["after"])
     return render_template(
-        "compare.html", comparison=comparison, **results, **context
+        "compare_scored.html", comparison=comparison, **results, **context
     )
 
 

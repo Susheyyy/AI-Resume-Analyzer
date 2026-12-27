@@ -138,15 +138,6 @@
 
     <h2>Score Breakdown</h2>
 
-    {% set default_limits = {
-        'Contact Information': 10,
-        'Professional Summary': 10,
-        'Technical Skills': 20,
-        'Education': 15,
-        'Experience': 15,
-        'Projects': 20,
-        'Readability': 10
-    } %}
     {% set score_limits = calibration.weights if calibration else default_limits %}
 
     {% if calibration %}
@@ -181,20 +172,17 @@
                 {% endif %}
             </span>
             <strong>{{ marks }} / {{ score_limits[category] }}</strong>
-            <span>{{ category }}</span>
-            <strong>{{ marks }} / {{ score_limits.get(category, 10) }}</strong>
         </div>
 
         <div class="progress-track">
             <div class="progress-fill"
                  data-width="{{ (marks / score_limits[category] * 100)|round(1) if score_limits[category] else 0 }}">
-                 data-width="{{ (marks / score_limits.get(category, 10) * 100)|round(1) }}">
             </div>
         </div>
 
         {% if cat_detail and cat_detail.explanation %}
         <p class="category-explanation" style="font-size: 13px; color: var(--muted); margin-top: 6px; line-height: 1.5;">
-            ℹ️ {{ cat_detail.explanation }}
+            {{ cat_detail.explanation }}<br>{{ cat_detail.formula }}
         </p>
         {% endif %}
 
