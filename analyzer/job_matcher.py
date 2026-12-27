@@ -22,6 +22,8 @@ from analyzer.skill_taxonomy import (
     normalize_skill,
 )
 from analyzer.skill_dictionary import _compile_term
+from analyzer.skill_context import mask_unsupported
+from analyzer.skills_extractor import extract_skill_context
 
 logger = logging.getLogger(__name__)
 
@@ -268,12 +270,32 @@ def match_resume_to_job(
             "semantic_status": "unavailable",
         }
 
+    source = resume_text or "\n".join(
+        value for value in (resume_sections or {}).values() if isinstance(value, str)
+    )
+    context = extract_skill_context(source)
+    excluded = {
+        canonical_job_skill(name).casefold() for name, claim in context.items()
+        if claim["status"] != "demonstrated"
+    }
+    semantic_text = mask_unsupported(resume_text, context)
+    semantic_sections = resume_sections
+    if resume_sections and any(
+        hit["status"] != "demonstrated" for claim in context.values() for hit in claim["evidence"]
+    ):
+        semantic_sections = {
+            key: mask_unsupported(value, extract_skill_context(value))
+            for key, value in resume_sections.items()
+        }
+
     # Normalize resume skills for case-insensitive and alias-aware comparison
     resume_skills_canonical = {
         canonical_job_skill(skill)
         for skill in (resume_skills or [])
         if skill.strip()
     }
+
+    resume_skills_canonical = {s for s in resume_skills_canonical if s.casefold() not in excluded}
 
     # Keyword intersection (exact canonical matches)
     matching: List[str] = []
@@ -291,7 +313,8 @@ def match_resume_to_job(
     missing_preferred = [s for s in nice_to_have_skills if s in initial_missing]
 
     # Identify domain-hierarchy matches (e.g. PyTorch -> Deep Learning, PostgreSQL -> SQL)
-    domain_related_skills = find_domain_matches(resume_skills_canonical, initial_missing)
+    eligible_missing = [s for s in initial_missing if canonical_job_skill(s).casefold() not in excluded]
+    domain_related_skills = find_domain_matches(resume_skills_canonical, eligible_missing)
 
     total_required = len(required)
     total_matching = len(matching)
@@ -320,11 +343,11 @@ def match_resume_to_job(
         if is_multilingual:
             semantic_kwargs["prefer_multilingual"] = True
         semantic_result = calculate_semantic_job_match(
-            resume_text=resume_text,
+            resume_text=semantic_text,
             job_description=job_description,
-            resume_sections=resume_sections,
+            resume_sections=semantic_sections,
             resume_skills=list(resume_skills_canonical),
-            missing_skills=initial_missing,
+            missing_skills=eligible_missing,
             **semantic_kwargs,
         )
     except Exception as exc:
@@ -337,7 +360,10 @@ def match_resume_to_job(
             "error_message": str(exc),
         }
 
-    semantically_related = semantic_result.get("semantically_related_skills") or []
+    semantically_related = [
+        item for item in semantic_result.get("semantically_related_skills") or []
+        if canonical_job_skill(item["required_skill"]).casefold() not in excluded
+    ]
     section_similarities = semantic_result.get("section_similarities") or {}
     semantic_sim = semantic_result.get("semantic_similarity")
     semantic_status = semantic_result.get("status", "unavailable")
