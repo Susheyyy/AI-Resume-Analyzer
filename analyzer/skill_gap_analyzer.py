@@ -714,9 +714,12 @@ def normalize_skill_set(skills: Any) -> Set[str]:
         return normalized
 
     if isinstance(skills, str):
-        # Extract or split
+        # Raw text must pass through the same evidence filter as resume scoring.
         from analyzer.skills_extractor import extract_skills
         skill_list = extract_skills(skills)
+    elif isinstance(skills, dict) and all(isinstance(v, dict) and "status" in v for v in skills.values()):
+        from analyzer.skill_context import demonstrated_skills
+        skill_list = demonstrated_skills(skills)
     elif isinstance(skills, (list, tuple, set)):
         skill_list = list(skills)
     else:
