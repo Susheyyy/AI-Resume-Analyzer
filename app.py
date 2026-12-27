@@ -22,7 +22,8 @@ from analyzer.docx_reader import DocxReadError, check_docx_file
 from analyzer.resume_extractor import extract_resume_text, extract_resume_document
 from analyzer.ocr import OCRError
 from analyzer.section_detector import extract_sections, section_evidence_references
-from analyzer.skills_extractor import extract_skills, get_suggestions
+from analyzer.skill_context import demonstrated_skills
+from analyzer.skills_extractor import extract_skill_context, get_suggestions
 from analyzer.resume_scorer import calculate_resume_score
 from analyzer.resume_comparison import analyze_version, compare_versions
 from analyzer.suggestions import generate_recommendations
@@ -184,9 +185,8 @@ def analyze():
         # Detect and organize sections (supports English & cross-lingual headings)
         resume_sections = extract_sections(resume_text)
 
-        # Detect Skills (merge English extraction + cross-lingual / semantic skill matches)
-        base_skills = extract_skills(resume_text)
-        found_skills = list(dict.fromkeys(base_skills + multilingual_analysis["skills"]))
+        skill_context = extract_skill_context(resume_text)
+        found_skills = demonstrated_skills(skill_context)
         # Detect Certifications and Achievements (Issue #56)
         certifications = detect_certifications(
             resume_text,
@@ -196,9 +196,6 @@ def analyze():
             resume_text,
             resume_sections=resume_sections
         )
-
-        # Detect Skills
-        found_skills = extract_skills(resume_text)
 
         # Generate Suggestions
         suggestions = get_suggestions(found_skills)
@@ -222,8 +219,9 @@ def analyze():
         # Section-wise improvement recommendations
         recommendations = generate_recommendations(resume_text)
         # Calculate Resume Score
-        score_data = calculate_resume_score(analysis_text)
-        score_data = calculate_resume_score(resume_text, extracted_links=extracted_links)
+        score_data = calculate_resume_score(
+            resume_text, extracted_links=extracted_links, skill_context=skill_context
+        )
 
         resume_score = score_data["score"]
         score_breakdown = score_data["breakdown"]
@@ -500,6 +498,7 @@ def analyze():
                 "score_breakdown": score_breakdown,
                 "skills": found_skills,
                 "skill_count": len(found_skills),
+                "skill_context": skill_context,
                 "suggestions": suggestions,
                 "recommendations": recommendations,
                 "ats_result": ats_result,
@@ -531,6 +530,7 @@ def analyze():
             found_skills=found_skills,
             suggestions=suggestions,
             skill_count=len(found_skills),
+            skill_context=skill_context,
             resume_text=resume_text,
             resume_score=resume_score,
             score_breakdown=score_breakdown,

@@ -310,6 +310,22 @@
 
         </div>
 
+        {% if skill_context %}
+        <details>
+            <summary>Skill evidence and excluded mentions</summary>
+            <p class="ats-note">Only demonstrated skills count. A positive mention or a skill list
+                entry counts even when another mention describes a past gap.</p>
+            {% for skill, claim in skill_context.items() %}
+            <h3 class="ats-subheading">{{ skill }} · {{ claim.status|title }}</h3>
+            <ul class="suggestions-list">
+                {% for mention in claim.evidence %}
+                <li><strong>{{ mention.status|title }}</strong> — {{ mention.context }}</li>
+                {% endfor %}
+            </ul>
+            {% endfor %}
+        </details>
+        {% endif %}
+
         {% if multilingual_analysis and (multilingual_analysis.translated_skill_previews or multilingual_analysis.header_mappings or multilingual_analysis.language.is_multilingual) %}
         <div style="margin-top: 20px; border-top: 1px dashed #e4dcff; padding-top: 14px;">
             <h3 class="ats-subheading" style="margin-top: 0;">Multilingual Normalization &amp; Translated Previews</h3>
