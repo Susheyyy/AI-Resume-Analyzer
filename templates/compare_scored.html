@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Compare resumes | ResumeAI</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='compare.css') }}">
+</head>
+<body>
+{% macro evidence_links(targets, caption='View excerpt') %}
+    {% for target in targets %}
+        <a href="#{{ target.id }}">{{ caption }} ({{ target.location }})</a>{% if not loop.last %}, {% endif %}
+    {% endfor %}
+{% endmacro %}
+{% macro skill_list(items, result=none) %}
+    {% if items %}
+        <ul>
+        {% for skill in items %}
+            <li>{{ skill }}
+                {% if result %}
+                    {% set resume_skill = result.matches[skill] %}
+                    {% if resume_skill != skill %}(related skill: {{ resume_skill }}){% endif %}
+                    {{ evidence_links(result.skills.get(resume_skill, ())) }}
+                {% endif %}
+            </li>
+        {% endfor %}
+        </ul>
+    {% else %}
+        <p>None</p>
+    {% endif %}
+{% endmacro %}
+<main class="comparison">
+    <nav><a href="{{ url_for('home') }}">ResumeAI dashboard</a></nav>
+    <h1>Compare resumes</h1>
+    {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+    <form action="{{ url_for('compare') }}" method="post" enctype="multipart/form-data">
+        <div class="comparison-columns">
+            {% for version in ('Before', 'After') %}
+                <div>
+                    <label for="{{ version|lower }}-resume">{{ version }} resume (PDF or DOCX, up to 10 MB)</label>
+                    <input id="{{ version|lower }}-resume" name="{{ version|lower }}_resume" type="file" accept=".pdf,.docx" required>
+                </div>
+            {% endfor %}
+        </div>
+        <label for="scoring-profile">Shared scoring profile</label>
+        <select id="scoring-profile" name="scoring_profile">
+            {% for key, profile in scoring_profiles.items() %}
+            <option value="{{ key }}" {% if key == selected_profile %}selected{% endif %}>{{ profile.label }}</option>
+            {% endfor %}
+        </select>
+        <label for="job-description">Shared job description</label>
+        <textarea id="job-description" name="job_description" rows="5" maxlength="{{ max_job_length }}" required>{{ job_description }}</textarea>
+        <button type="submit">Compare resumes</button>
+    </form>
+    {% if comparison %}
+        <p>Both resumes use {{ comparison.scoring_profile.label }} (rules v{{ comparison.scoring_profile.version }}).</p>
+        <section aria-labelledby="scores">
+            <h2 id="scores">Score changes</h2>
+            <table>
+                <thead><tr><th scope="col">Category</th><th scope="col">Before</th><th scope="col">After</th><th scope="col">Change</th></tr></thead>
+                <tbody>
+                    <tr>
+                        <th scope="row">Overall</th>
+                        <td>{{ before.score.score }}/100</td>
+                        <td>{{ after.score.score }}/100</td>
+                        <td>{{ '%+d'|format(comparison.score_delta) if comparison.score_delta else '0' }}</td>
+                    </tr>
+                    {% for category, delta in comparison.category_deltas.items() %}
+                        {% set maximum = before.score.category_details[category].max %}
+                        <tr>
+                            <th scope="row">{{ category }}</th>
+                            <td>{{ before.score.breakdown[category] }}/{{ maximum }}</td>
+                            <td>{{ after.score.breakdown[category] }}/{{ maximum }}</td>
+                            <td>{{ '%+d'|format(delta) if delta else '0' }}</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </section>
+        <section aria-labelledby="coverage">
+            <h2 id="coverage">Job skill coverage</h2>
+            {% if not after.job_match.required_skills %}
+                <p>No required skills were detected in the job description.</p>
+            {% else %}
+                <p>Before {{ before.job_match.total_matching }}/{{ before.job_match.total_required }} · After {{ after.job_match.total_matching }}/{{ after.job_match.total_required }} job skills matched</p>
+                <h3>Newly matched skills</h3>
+                {{ skill_list(comparison.gained, after) }}
+                <h3>No longer matched</h3>
+                {{ skill_list(comparison.lost, before) }}
+                <h3>Remaining gaps</h3>
+                {{ skill_list(comparison.remaining) }}
+            {% endif %}
+        </section>
+        <div class="comparison-columns">
+            {% for version, result in [('Before', before), ('After', after)] %}
+                <section aria-labelledby="{{ version|lower }}-findings">
+                    <h2 id="{{ version|lower }}-findings">{{ version }} findings</h2>
+                    <h3>Detected skills</h3>
+                    {% if result.skills %}
+                        <ul>
+                        {% for skill, targets in result.skills.items() %}
+                            <li>{{ skill }} {{ evidence_links(targets) }}</li>
+                        {% endfor %}
+                        </ul>
+                    {% else %}
+                        <p>No skills detected.</p>
+                    {% endif %}
+                    <h3>Score deductions</h3>
+                    {% for deduction in result.deductions %}
+                        <h4>{{ deduction.category }}</h4>
+                        <p>{{ deduction.explanation }} {{ deduction.improvement }}</p>
+                        {% if deduction.evidence %}<p>{{ evidence_links(deduction.evidence) }}</p>{% endif %}
+                    {% else %}
+                        <p>No deductions.</p>
+                    {% endfor %}
+                    <h3>Duplicate warnings</h3>
+                    {% if result.duplicates %}
+                        <ul>
+                        {% for pair in result.duplicates %}
+                            <li>{{ pair.explanation }}
+                                {{ evidence_links(pair.first_evidence, 'First excerpt') }}
+                                {{ evidence_links(pair.second_evidence, 'Second excerpt') }}
+                            </li>
+                        {% endfor %}
+                        </ul>
+                    {% else %}
+                        <p>No duplicates detected.</p>
+                    {% endif %}
+                    {% if result.excerpts %}
+                        <h3>{{ version }} evidence</h3>
+                        {% for id, excerpt in result.excerpts.items() %}
+                            <div class="comparison-excerpt" id="{{ id }}" tabindex="-1">
+                                <h4>{{ version }} · {{ excerpt.location }}</h4>
+                                <blockquote>{{ excerpt.text }}</blockquote>
+                            </div>
+                        {% endfor %}
+                    {% endif %}
+                </section>
+            {% endfor %}
+        </div>
+    {% endif %}
+</main>
+</body>
+</html>

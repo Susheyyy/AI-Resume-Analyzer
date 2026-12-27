@@ -22,7 +22,7 @@ def _location_label(location):
     return "DOCX " + ", ".join(parts)
 
 
-def analyze_version(filepath, job_description, version):
+def analyze_version(filepath, job_description, version, *, profile_key="default", config=None):
     """Analyze one version and resolve findings to excerpts."""
     document = extract_resume_document(filepath)
     extraction = document.structured
@@ -33,7 +33,7 @@ def analyze_version(filepath, job_description, version):
     links = document.links
     skills = extract_skills(text)
     score = calculate_resume_score(
-        text, extracted_links=links, include_spans=True
+        text, extracted_links=links, include_spans=True, profile_key=profile_key, config=config
     )
     job_match = match_resume_to_job(
         skills,
@@ -136,11 +136,15 @@ def analyze_version(filepath, job_description, version):
 
 def compare_versions(before, after):
     """Compare score totals and covered job skills."""
+    profile = before["score"].get("scoring_profile")
+    if profile != after["score"].get("scoring_profile"):
+        raise ValueError("Both resumes must use the same scoring rules")
     before_matches = before["matches"].keys()
     after_matches = after["matches"].keys()
     before_scores = before["score"]["breakdown"]
     after_scores = after["score"]["breakdown"]
     return {
+        "scoring_profile": profile,
         "score_delta": after["score"]["score"] - before["score"]["score"],
         "category_deltas": {
             category: after_scores[category] - points
