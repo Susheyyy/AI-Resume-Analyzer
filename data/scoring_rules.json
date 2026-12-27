@@ -1,0 +1,207 @@
+{
+  "version": 1,
+  "selection": {
+    "senior_years": 5,
+    "student_years_limit": 2,
+    "specialist_hits": 4,
+    "keyword_bonus": 2
+  },
+  "rules": {
+    "skill_target": 10,
+    "min_words": 100,
+    "min_headings": 3,
+    "email_percent": 50,
+    "word_percent": 50,
+    "roadmap_percent": 80,
+    "summary_keywords": [
+      "professional summary",
+      "career objective",
+      "profile summary",
+      "about me",
+      "summary",
+      "objective"
+    ],
+    "education_keywords": [
+      "education",
+      "b.tech",
+      "bachelor",
+      "degree",
+      "university",
+      "college",
+      "master",
+      "phd"
+    ],
+    "experience_keywords": [
+      "experience",
+      "internship",
+      "intern",
+      "work history",
+      "employment"
+    ],
+    "project_keywords": [
+      "projects",
+      "project",
+      "github repository",
+      "portfolio"
+    ],
+    "headings": [
+      "education",
+      "skills",
+      "projects",
+      "experience",
+      "summary"
+    ]
+  },
+  "profiles": {
+    "default": {
+      "label": "Standard Baseline",
+      "description": "Balanced fixed weights across all standard resume sections.",
+      "weights": {
+        "Contact Information": 10,
+        "Professional Summary": 10,
+        "Technical Skills": 20,
+        "Education": 15,
+        "Experience": 15,
+        "Projects": 20,
+        "Readability": 10
+      },
+      "rules": {}
+    },
+    "student_fresher": {
+      "label": "Student / Fresher",
+      "description": "Prioritizes Projects, Education, and Technical Skills while treating formal Experience as optional.",
+      "weights": {
+        "Contact Information": 10,
+        "Professional Summary": 10,
+        "Technical Skills": 22,
+        "Education": 20,
+        "Experience": 5,
+        "Projects": 25,
+        "Readability": 8
+      },
+      "rules": {
+        "projects_count_as_experience": true
+      }
+    },
+    "backend_fullstack": {
+      "label": "Backend / Full Stack Engineer",
+      "description": "Emphasizes Technical Skills, Experience & Projects impact, and system/API architecture metrics.",
+      "weights": {
+        "Contact Information": 8,
+        "Professional Summary": 8,
+        "Technical Skills": 26,
+        "Education": 10,
+        "Experience": 22,
+        "Projects": 18,
+        "Readability": 8
+      },
+      "rules": {
+        "stack": {
+          "skills": [
+            "AWS",
+            "Angular",
+            "Django",
+            "Docker",
+            "Express",
+            "FastAPI",
+            "Flask",
+            "Go",
+            "GraphQL",
+            "Java",
+            "JavaScript",
+            "Kubernetes",
+            "Microservices",
+            "MongoDB",
+            "MySQL",
+            "Next.js",
+            "Node.js",
+            "PostgreSQL",
+            "Python",
+            "REST API",
+            "React",
+            "Redis",
+            "SQL",
+            "Spring Boot",
+            "TypeScript",
+            "Vue"
+          ],
+          "per_skill": 2.2,
+          "bonus_cap": 4
+        }
+      }
+    },
+    "data_ml_engineer": {
+      "label": "Data / ML Engineer",
+      "description": "Prioritizes ML/AI frameworks, quantitative metrics, and Research/Publications/Projects.",
+      "weights": {
+        "Contact Information": 8,
+        "Professional Summary": 8,
+        "Technical Skills": 26,
+        "Education": 14,
+        "Experience": 16,
+        "Projects": 20,
+        "Readability": 8
+      },
+      "rules": {
+        "stack": {
+          "skills": [
+            "Artificial Intelligence",
+            "Computer Vision",
+            "Data Analysis",
+            "Deep Learning",
+            "Keras",
+            "Machine Learning",
+            "Matplotlib",
+            "NLP",
+            "NumPy",
+            "OpenCV",
+            "Pandas",
+            "PyTorch",
+            "Python",
+            "R",
+            "SQL",
+            "Scikit-Learn",
+            "TensorFlow"
+          ],
+          "per_skill": 2.2,
+          "bonus_cap": 4
+        },
+        "research": {
+          "points": 15,
+          "metric_cap": 3,
+          "terms": [
+            "publication",
+            "publications",
+            "research paper",
+            "research papers",
+            "ieee",
+            "arxiv"
+          ]
+        }
+      }
+    },
+    "senior_lead": {
+      "label": "Senior / Staff / Lead Engineer",
+      "description": "Prioritizes Experience depth, leadership, and scale metrics while treating academic Projects as optional.",
+      "weights": {
+        "Contact Information": 8,
+        "Professional Summary": 12,
+        "Technical Skills": 20,
+        "Education": 8,
+        "Experience": 35,
+        "Projects": 7,
+        "Readability": 10
+      },
+      "rules": {
+        "experience_counts_as_projects": true,
+        "depth": {
+          "base": 22,
+          "metric_points": 3,
+          "metric_cap": 7,
+          "lead_points": 2,
+          "lead_cap": 6
+        }
+      }
+    }
+  }
+}
